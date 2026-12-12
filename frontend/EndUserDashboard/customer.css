@@ -310,4 +310,8 @@ nav {
   .detail-grid { grid-template-columns: 1fr; }
   .page-footer { padding: 18px 20px; }
   nav { padding: 0 20px; }
+
+  /* iOS Safari zooms the whole page in whenever you focus a field whose
+     font-size is under 16px. 16px is the threshold, not a style choice. */
+  input, select, textarea, .field-input { font-size: 16px; }
 }
