@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+
+# Staff and customer portals, not for search
+Disallow: /CustDashBoard/
+Disallow: /EndUserDashboard/
+
+# Transaction pages, no value in search results
+Disallow: /EndUser/payment-success.html
+Disallow: /EndUser/payment-cancel.html
+
+Sitemap: https://smartfreezesa.co.za/sitemap.xml
