@@ -116,6 +116,39 @@ function closeCheckout() {
   document.body.style.overflow = '';
 }
 
+function showRedirectOverlay() {
+  let ov = document.getElementById('pfRedirect');
+  if (ov) { ov.style.display = 'flex'; return; }
+
+  ov = document.createElement('div');
+  ov.id = 'pfRedirect';
+  ov.style.cssText = [
+    'position:fixed', 'inset:0', 'z-index:99999', 'display:flex',
+    'flex-direction:column', 'align-items:center', 'justify-content:center',
+    'background:rgba(10,10,10,.96)', '-webkit-backdrop-filter:blur(6px)',
+    'backdrop-filter:blur(6px)', 'text-align:center', 'padding:24px',
+    "font-family:'Instrument Sans',system-ui,-apple-system,sans-serif",
+    'color:#fff'
+  ].join(';');
+
+  ov.innerHTML =
+    '<div style="width:46px;height:46px;border:3px solid rgba(255,255,255,.15);' +
+    'border-top-color:#1a6bff;border-radius:50%;animation:pfspin .8s linear infinite;' +
+    'margin-bottom:22px"></div>' +
+    '<div style="font-size:19px;font-weight:600;margin-bottom:8px">' +
+    'Taking you to secure payment</div>' +
+    '<div style="font-size:14px;color:rgba(255,255,255,.55);max-width:300px;line-height:1.5">' +
+    "Please don't close this page. This can take up to a minute.</div>" +
+    '<style>@keyframes pfspin{to{transform:rotate(360deg)}}</style>';
+
+  document.body.appendChild(ov);
+}
+
+function hideRedirectOverlay() {
+  const ov = document.getElementById('pfRedirect');
+  if (ov) ov.style.display = 'none';
+}
+
 async function submitOrder() {
   const btn     = document.getElementById('placeOrderBtn');
   const name    = document.getElementById('coName').value.trim();
@@ -131,6 +164,7 @@ async function submitOrder() {
 
   btn.textContent = 'Processing...';
   btn.disabled    = true;
+  showRedirectOverlay();          // up before any network call
 
   const payload = {
     name, email, phone, address, city,
@@ -144,7 +178,7 @@ async function submitOrder() {
   };
 
   try {
-    // Step 1 — create order
+    // Step 1 - create order
     const res  = await fetch(API_ORDERS, {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -153,7 +187,7 @@ async function submitOrder() {
     const data = await res.json();
     if (!res.ok) throw new Error(JSON.stringify(data));
 
-    // Step 2 — initiate PayFast payment
+    // Step 2 - initiate PayFast payment
     const pfRes  = await fetch(`${BASE_URL}/api/orders/payfast/initiate/`, {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -162,11 +196,9 @@ async function submitOrder() {
     const pfData = await pfRes.json();
     if (!pfRes.ok) throw new Error('PayFast initiation failed');
 
-    // Step 3 — build form and submit to PayFast
-    CART = [];
-    updateCartUI();
-    closeCheckout();
-
+    // Step 3 - build form and submit to PayFast.
+    // Cart is NOT cleared here: if the customer cancels at PayFast
+    // their basket is still waiting for them.
     const form = document.createElement('form');
     form.method = 'POST';
     form.action = pfData.payfast_url;
@@ -180,10 +212,11 @@ async function submitOrder() {
     });
 
     document.body.appendChild(form);
-    form.submit();
+    form.submit();                // overlay stays up until the browser navigates
 
   } catch (err) {
-    toast('Order failed — please try again');
+    hideRedirectOverlay();
+    toast('Order failed - please try again');
     console.error(err);
     btn.textContent = 'Pay with Card';
     btn.disabled    = false;
