@@ -5,12 +5,17 @@
 
 const API = `${BASE_URL}/api/orders/`;
 
-/* Pre-fill order number if coming from checkout confirmation */
+/* Pre-fill the order number, either from the ?order= link in the
+   confirmation email or from sessionStorage after checkout. */
 window.addEventListener('DOMContentLoaded', () => {
-  const prefill = sessionStorage.getItem('sf_track_prefill');
+  const fromLink = new URLSearchParams(window.location.search).get('order');
+  const prefill  = fromLink || sessionStorage.getItem('sf_track_prefill');
+
   if (prefill) {
-    document.getElementById('inputId').value = prefill;
+    document.getElementById('inputId').value = prefill.trim().toUpperCase();
     sessionStorage.removeItem('sf_track_prefill');
+    // Order number is filled in, so send them straight to the phone field.
+    document.getElementById('inputPhone').focus();
   }
 });
 

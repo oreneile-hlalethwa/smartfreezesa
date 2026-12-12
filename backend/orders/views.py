@@ -126,6 +126,12 @@ def send_order_confirmation(order):
     if not order.email:
         return
 
+    base_url  = config('FRONTEND_URL', default='https://smartfreezesa.co.za').rstrip('/')
+    # The order number is passed through so the tracking page can pre-fill it.
+    # The customer still has to enter their phone number, which is what keeps
+    # one person's order from being readable by anyone holding the link.
+    track_url = f'{base_url}/EndUserDashboard/track.html?order={order.order_number}'
+
     subject = f'Order confirmed - {order.order_number} | SmartFreeze SA'
     text = (
         f"Hi {order.name},\n\n"
@@ -133,10 +139,12 @@ def send_order_confirmation(order):
         f"order is confirmed.\n\n"
         f"Order number: {order.order_number}\n"
         f"Total paid: R{order.total}\n\n"
+        f"Track your order:\n{track_url}\n"
+        f"(You'll need the phone number you ordered with.)\n\n"
         f"We'll be in touch shortly to arrange delivery. You can reply to this "
         f"email or WhatsApp us on 075 359 3473 if you have any questions.\n\n"
         f"SmartFreeze SA\n"
-        f"https://smartfreezesa.co.za/EndUser/\n"
+        f"{base_url}/EndUser/\n"
     )
     html = f"""
     <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;
@@ -159,6 +167,16 @@ def send_order_confirmation(order):
         </tr>
       </table>
 
+      <p style="text-align:center;margin:28px 0 8px">
+        <a href="{track_url}"
+           style="display:inline-block;background:#1a6bff;color:#ffffff;
+                  text-decoration:none;font-weight:bold;font-size:15px;
+                  padding:14px 32px;border-radius:6px">Track my order</a>
+      </p>
+      <p style="text-align:center;color:#999;font-size:12px;margin-top:0">
+        You'll need the phone number you ordered with.
+      </p>
+
       <p>We'll be in touch shortly to arrange delivery.</p>
       <p style="color:#666;font-size:14px">
         Questions? Reply to this email or WhatsApp us on 075&nbsp;359&nbsp;3473.
@@ -167,7 +185,7 @@ def send_order_confirmation(order):
       <hr style="border:none;border-top:1px solid #eee;margin:24px 0">
       <p style="color:#999;font-size:12px">
         SMART FREEZESA (PTY) LTD &middot;
-        <a href="https://smartfreezesa.co.za/EndUser/terms.html"
+        <a href="{base_url}/EndUser/terms.html"
            style="color:#1a6bff">Terms &amp; Conditions</a>
       </p>
     </div>
