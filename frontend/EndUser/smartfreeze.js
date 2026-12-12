@@ -321,6 +321,7 @@ async function applyF() {
   if (gG && gG !== 'all') params.set('grade', gG);
   if (gMx < 8000) params.set('max_price', gMx);
   if (gTy) params.set('type', gTy);
+  showShopLoading();
   try { const res = await fetch(`${API_PRODUCTS}?${params}`); rGrid(await res.json()); }
   catch { rGrid(ALL_FRIDGES.filter(f => (gG==='all'||f.grade===gG) && f.price<=gMx && (!gTy||f.type===gTy))); }
 }
@@ -334,6 +335,48 @@ function cardImg(src) {
 }
 function hrtSvg() {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:13px;height:13px"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
+}
+
+/* ── shop grid states: loading / empty / failed ── */
+function shopMessage(html) {
+  const g = document.getElementById('fg');
+  if (g) g.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:70px 20px;
+    color:var(--muted);font-family:'Space Mono',monospace;font-size:12px;letter-spacing:1px">${html}</div>`;
+}
+
+function showShopLoading() {
+  const g = document.getElementById('fg');
+  if (!g) return;
+  if (!document.getElementById('sfSkelCss')) {
+    const st = document.createElement('style');
+    st.id = 'sfSkelCss';
+    st.textContent = `@keyframes sfshim{0%{background-position:-420px 0}100%{background-position:420px 0}}
+      .sf-skel{border:1px solid rgba(255,255,255,.06);border-radius:14px;overflow:hidden}
+      .sf-skel .bar{background:linear-gradient(90deg,rgba(255,255,255,.03) 0%,rgba(255,255,255,.08) 50%,rgba(255,255,255,.03) 100%);
+        background-size:840px 100%;animation:sfshim 1.3s linear infinite;border-radius:6px}`;
+    document.head.appendChild(st);
+  }
+  g.innerHTML = Array.from({ length: 6 }, () => `
+    <div class="sf-skel">
+      <div class="bar" style="height:190px;border-radius:0"></div>
+      <div style="padding:18px">
+        <div class="bar" style="height:15px;width:65%;margin-bottom:10px"></div>
+        <div class="bar" style="height:11px;width:40%;margin-bottom:18px"></div>
+        <div class="bar" style="height:38px;width:100%"></div>
+      </div>
+    </div>`).join('');
+  const rc = document.getElementById('rc');
+  if (rc) rc.textContent = '...';
+}
+
+function showShopError() {
+  shopMessage(`COULDN'T LOAD FRIDGES RIGHT NOW<br>
+    <span style="display:inline-block;margin-top:14px;letter-spacing:0">
+      <button onclick="loadShop()" style="background:var(--white,#f8f8f6);color:#0a0a0a;border:none;
+        padding:9px 20px;border-radius:7px;font-family:inherit;font-size:11px;letter-spacing:1px;cursor:pointer">
+        TRY AGAIN</button></span>`);
+  const rc = document.getElementById('rc');
+  if (rc) rc.textContent = '0';
 }
 
 function rGrid(list) {
@@ -369,8 +412,18 @@ function rGrid(list) {
 }
 
 async function loadShop() {
-  try { const res = await fetch(API_PRODUCTS); if (!res.ok) throw new Error(); ALL_FRIDGES = await res.json(); rGrid(ALL_FRIDGES); }
-  catch { rGrid([]); }
+  showShopLoading();
+  try {
+    const res = await fetch(API_PRODUCTS);
+    if (!res.ok) throw new Error('bad status');
+    ALL_FRIDGES = await res.json();
+    rGrid(ALL_FRIDGES);
+  } catch (err) {
+    // Request failed. This is NOT the same as having no stock,
+    // so never show the "no fridges" message here.
+    console.error('loadShop failed:', err);
+    showShopError();
+  }
 }
 
 const THEME_MAP = {
