@@ -1,13 +1,46 @@
-from django.db import models
+from django.conf import settings
+from django.db import models, transaction, IntegrityError
+from django.utils import timezone
 import uuid
 
 
+def _today_prefix():
+    """Date portion of an order number, in SOUTH AFRICAN time.
+
+    timezone.now() is UTC. Using it for the prefix while the database
+    lookup resolved dates in local time is what produced duplicate
+    order numbers between midnight and 02:00.
+    """
+    now = timezone.localtime() if settings.USE_TZ else timezone.now()
+    return f'SF-{now.strftime("%Y%m%d")}-'
+
+
 def generate_order_number():
-    from django.utils import timezone
-    from .models import Order
-    today   = timezone.now().strftime('%Y%m%d')
-    count   = Order.objects.filter(created_at__date=timezone.now().date()).count() + 1
-    return f'SF-{today}-{str(count).zfill(3)}'
+    """Next free order number for today.
+
+    Derived from the highest existing number with today's prefix rather
+    than from a row count, so deleting an order no longer causes the
+    next one to collide.
+    """
+    from .models import Order  # kept for any migration that imports this
+
+    prefix = _today_prefix()
+    last = (
+        Order.objects
+        .filter(order_number__startswith=prefix)
+        .order_by('-order_number')
+        .values_list('order_number', flat=True)
+        .first()
+    )
+
+    seq = 1
+    if last:
+        try:
+            seq = int(last.rsplit('-', 1)[1]) + 1
+        except (IndexError, ValueError):
+            seq = 1
+
+    return f'{prefix}{seq:03d}'
 
 
 class Order(models.Model):
@@ -44,12 +77,24 @@ class Order(models.Model):
         ordering = ['-created_at']
 
     def save(self, *args, **kwargs):
-        if not self.order_number:
-            from django.utils import timezone
-            today = timezone.now().strftime('%Y%m%d')
-            count = Order.objects.filter(created_at__date=timezone.now().date()).count() + 1
-            self.order_number = f'SF-{today}-{str(count).zfill(3)}'
-        super().save(*args, **kwargs)
+        if self.order_number:
+            return super().save(*args, **kwargs)
+
+        # Two customers checking out in the same moment can both read the
+        # same "next" number, so retry rather than hand one of them a 500.
+        for _ in range(10):
+            self.order_number = generate_order_number()
+            try:
+                with transaction.atomic():
+                    return super().save(*args, **kwargs)
+            except IntegrityError:
+                self.order_number = ''
+                continue
+
+        # Ten collisions in a row means something else is wrong. Fall back
+        # to a number that cannot clash so the customer's order still saves.
+        self.order_number = f'{_today_prefix()}{uuid.uuid4().hex[:6].upper()}'
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f'{self.order_number} — {self.name}'
