@@ -1,6 +1,7 @@
 import hashlib
 import urllib.parse
 import requests
+from decimal import Decimal, InvalidOperation
 from decouple import config
 
 from rest_framework.views import APIView
@@ -237,25 +238,41 @@ class PayFastInitiateView(APIView):
 class PayFastNotifyView(APIView):
 
     def post(self, request):
-        data = request.POST.dict()
+        data         = request.POST.dict()
+        order_number = data.get('m_payment_id')
 
-        # verify with PayFast
-        try:
-            pf_url = 'https://sandbox.payfast.co.za/eng/query/validate' if PAYFAST_SANDBOX else 'https://www.payfast.co.za/eng/query/validate'
-            response = requests.post(pf_url, data=data, timeout=10)
-            valid = response.text == 'VALID'
-        except Exception:
-            valid = False
+        # PayFast retries for days on any non-200 response, so this view
+        # ALWAYS answers 200. A rejected notification is logged, not errored.
+        local_ok  = self._signature_ok(request)
+        remote_ok = self._payfast_says_valid(data)
 
-        if not valid:
-            return Response({'error': 'Invalid ITN'}, status=400)
+        logger.info(
+            'ITN %s: local_signature=%s payfast_validate=%s status=%s',
+            order_number, local_ok, remote_ok, data.get('payment_status')
+        )
+
+        # Either check passing is enough. Both are PayFast's own documented
+        # methods, and requiring both means one network hiccup drops a real
+        # payment - which is exactly the bug this replaced.
+        if not (local_ok or remote_ok):
+            logger.warning('ITN rejected for %s: both checks failed', order_number)
+            return Response({'status': 'ok'})
 
         payment_status = data.get('payment_status')
-        order_number   = data.get('m_payment_id')
 
         try:
             order = Order.objects.get(order_number=order_number)
+
             if payment_status == 'COMPLETE':
+                # Never trust the amount in the notification. Someone who
+                # forges an ITN would send a small one against a big order.
+                if not self._amount_matches(data, order):
+                    logger.error(
+                        'ITN amount mismatch for %s: got %s, order total %s',
+                        order_number, data.get('amount_gross'), order.total
+                    )
+                    return Response({'status': 'ok'})
+
                 already_paid = order.payment_status == 'paid'
                 order.payment_status = 'paid'
                 order.status         = 'confirmed'
@@ -263,13 +280,69 @@ class PayFastNotifyView(APIView):
                 # PayFast can send the same ITN more than once - only mail once
                 if not already_paid:
                     send_order_confirmation(order)
+
             elif payment_status == 'FAILED':
                 order.payment_status = 'failed'
                 order.save(update_fields=['payment_status'])
+
         except Order.DoesNotExist:
             logger.warning('ITN received for unknown order %s', order_number)
         except Exception:
-            # PayFast retries for days on any non-200, so swallow and log.
             logger.exception('ITN processing failed for %s', order_number)
 
         return Response({'status': 'ok'})
+
+    # ── verification helpers ──────────────────────────────────
+    def _signature_ok(self, request):
+        """Rebuild the signature locally from the posted fields.
+
+        PayFast signs the parameters in the order they were sent, excluding
+        the signature itself, with the passphrase appended last.
+        """
+        sent = request.POST.get('signature', '')
+        if not sent:
+            return False
+        try:
+            parts = [
+                f'{k}={urllib.parse.quote_plus(v.strip())}'
+                for k, v in request.POST.items()
+                if k != 'signature'
+            ]
+            param_string = '&'.join(parts)
+            if PAYFAST_PASSPHRASE:
+                param_string += f'&passphrase={urllib.parse.quote_plus(PAYFAST_PASSPHRASE.strip())}'
+            return hashlib.md5(param_string.encode()).hexdigest() == sent
+        except Exception:
+            logger.exception('ITN signature check blew up')
+            return False
+
+    def _payfast_says_valid(self, data):
+        """Secondary check: post the notification back to PayFast.
+
+        The old code compared response.text to 'VALID' exactly, so a trailing
+        newline was enough to reject a genuine payment.
+        """
+        pf_url = (
+            'https://sandbox.payfast.co.za/eng/query/validate'
+            if PAYFAST_SANDBOX else
+            'https://www.payfast.co.za/eng/query/validate'
+        )
+        try:
+            response = requests.post(pf_url, data=data, timeout=15)
+            body = response.text.strip().upper()
+            if body != 'VALID':
+                logger.warning(
+                    'PayFast validate returned %s: %r', response.status_code, response.text[:200]
+                )
+            return body == 'VALID'
+        except Exception:
+            logger.exception('PayFast validate request failed')
+            return False
+
+    def _amount_matches(self, data, order):
+        try:
+            paid = Decimal(str(data.get('amount_gross', '0')))
+            return abs(paid - Decimal(str(order.total))) < Decimal('0.01')
+        except (InvalidOperation, TypeError, ValueError):
+            logger.exception('Could not parse ITN amount for %s', order.order_number)
+            return False
